@@ -143,6 +143,36 @@
 .sc-fold summary:focus-visible { outline: 2px solid var(--coral); }
 .sc-fold[open] summary { color: var(--ink); }
 .sc-note.warn { color: var(--ink); }
+
+/* the photo check: how to photograph, and what is wrong with a photo */
+.sc-how { background: var(--card); border-radius: 16px; padding: 12px 14px; box-shadow: var(--shadow); font-size: 14px; }
+.sc-how summary { cursor: pointer; font-weight: 600; color: var(--ink); min-height: 28px; display: flex; align-items: center; justify-content: space-between; gap: 10px; list-style: none; }
+.sc-how summary::-webkit-details-marker { display: none; }
+.sc-how summary::after { content: ""; width: 7px; height: 7px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); flex: none; margin-inline: 6px 4px; }
+.sc-how[open] summary::after { transform: rotate(-135deg); }
+.sc-how ol { margin: 8px 0 2px; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--ink); line-height: 1.5; }
+.sc-page.bad { box-shadow: 0 0 0 3px var(--bad); }
+.sc-page.weak { box-shadow: 0 0 0 3px var(--sun); }
+.sc-qmark { position: absolute; top: 6px; inset-inline-start: 6px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 700 15px/1 var(--font-num); background: var(--card); color: var(--ink); }
+.sc-qmark.good { background: var(--good); color: #fff; }
+.sc-qmark.weak { background: var(--sun); color: var(--on-sun); }
+.sc-qmark.bad { background: var(--bad); color: #fff; }
+.sc-qmark.wait { background: var(--card); }
+.sc-qmark.wait::after { content: ""; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--coral); animation: sc-spin .8s linear infinite; }
+@keyframes sc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sc-qmark.wait::after { animation: none; } }
+.sc-qc { display: flex; flex-direction: column; gap: 10px; }
+.sc-qc:empty { display: none; }
+.sc-qok { margin: 0; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: var(--good-soft); color: var(--good); font-size: 14px; }
+.sc-qwait { margin: 0; font-size: 14px; color: var(--muted); }
+.sc-qrow { background: var(--t-yellow); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.sc-qrow.bad { background: var(--bad-soft); }
+.sc-qtitle { margin: 0; font-weight: 600; font-size: 14px; color: var(--ink); }
+.sc-qrow ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.sc-qrow li { display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 1.45; color: var(--ink); }
+.sc-qrow li b { font-weight: 600; }
+.sc-qrow.bad li b { color: var(--bad); }
+.sc-qrow li span { color: var(--ink); opacity: .85; }
 </style>
 </head>
 <body>
@@ -3333,7 +3363,8 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     // each strip is straightened by its own angle (a long receipt bends), with a margin so no row is cut at the edges
     const strips = [];
     for (let i = 0; i < cuts.length - 1; i++) {
-      const c0 = cuts[i], c1 = cuts[i + 1], ang = window.hhOcrSkew ? skewOf(flat, w, c0, c1) : 0;   // straightening is off: Tesseract reads a slight slant better than a resampled strip
+      // a slight slant is read best as it is; a clear one (a phone turned a little) is straightened first
+      const c0 = cuts[i], c1 = cuts[i + 1], a0 = skewOf(flat, w, c0, c1), ang = window.hhOcrSkew || Math.abs(a0) >= 2.5 ? a0 : 0;
       const pad = Math.ceil(w / 2 * Math.abs(Math.tan(ang * Math.PI / 180))) + 24;
       const y0 = Math.max(0, c0 - pad), y1 = Math.min(h, c1 + pad), sh = y1 - y0;
       const sc = document.createElement('canvas'); sc.width = w; sc.height = sh;
@@ -4325,6 +4356,163 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     return r;
   };
   window.hhOcrParse = parse; window.hhFindPaper = findPaper; window.hhOcrKinds = LABEL;
+  // ---------- the photo check: a quick look at each photo before it is read ----------
+  // Is the print big and sharp enough, the light even, the receipt straight and whole? Each problem comes with what to do.
+  async function bitmapOf(src) {
+    if (src instanceof HTMLImageElement || (typeof ImageBitmap !== 'undefined' && src instanceof ImageBitmap)) return src;
+    try { return await createImageBitmap(src, {imageOrientation: 'from-image'}); }
+    catch (e) { return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(src); }); }
+  }
+  const pct = (a, q) => { if (!a.length) return 0; const s = Float32Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.floor(q * (s.length - 1))))]; };
+  // the table around the receipt: dark cells that reach the photo's edge. Dark print inside the paper never does.
+  function backgroundOf(bmp, W, H) {
+    const gw = 120, gh = Math.max(24, Math.round(120 * H / W)), cv = document.createElement('canvas'); cv.width = gw; cv.height = gh;
+    const cx = cv.getContext('2d', {willReadFrequently: true}); cx.imageSmoothingQuality = 'high'; cx.drawImage(bmp, 0, 0, gw, gh);
+    const d = cx.getImageData(0, 0, gw, gh).data, n = gw * gh, v = new Float32Array(n), hist = new Float64Array(256);
+    for (let i = 0; i < n; i++) { v[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000; hist[v[i] | 0]++; }
+    let sumAll = 0; for (let t = 0; t < 256; t++) sumAll += t * hist[t];
+    let wB = 0, sB = 0, best = 0, th = 0;
+    for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB || wB === n) continue; sB += t * hist[t]; const mB = sB / wB, mF = (sumAll - sB) / (n - wB), bt = wB * (n - wB) * (mB - mF) * (mB - mF); if (bt > best) { best = bt; th = t; } }
+    const bgc = new Uint8Array(n);
+    let dm = 0, dn = 0, bm = 0, bn = 0; for (let i = 0; i < n; i++) if (v[i] <= th) { dm += v[i]; dn++; } else { bm += v[i]; bn++; }
+    dm /= Math.max(1, dn); bm /= Math.max(1, bn);
+    if (dn && dm <= 125 && bm - dm >= 55) {
+      const st = [], push = i => { if (!bgc[i] && v[i] <= th) { bgc[i] = 1; st.push(i); } };
+      for (let x = 0; x < gw; x++) { push(x); push((gh - 1) * gw + x); }
+      for (let y = 0; y < gh; y++) { push(y * gw); push(y * gw + gw - 1); }
+      while (st.length) { const i = st.pop(), x = i % gw, y = (i / gw) | 0; if (x > 0) push(i - 1); if (x < gw - 1) push(i + 1); if (y > 0) push(i - gw); if (y < gh - 1) push(i + gw); }
+    }
+    // one cell more around the background, so the paper's own edge is left out too
+    const out = bgc.slice();
+    for (let i = 0; i < n; i++) if (bgc[i]) { const x = i % gw, y = (i / gw) | 0; for (const j of [x > 0 ? i - 1 : -1, x < gw - 1 ? i + 1 : -1, y > 0 ? i - gw : -1, y < gh - 1 ? i + gw : -1]) if (j >= 0) out[j] = 1; }
+    let x0 = gw, x1 = -1, y0 = gh, y1 = -1, cnt = 0;
+    for (let i = 0; i < n; i++) if (!out[i]) { const x = i % gw, y = (i / gw) | 0; cnt++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const any = bgc.some(Boolean);
+    // the paper's width near its top and near its bottom: a phone held at an angle makes one end narrower
+    const widthAt = f => { const y = Math.round(y0 + f * (y1 - y0)); let a = -1, b = -1; for (let x = 0; x < gw; x++) if (!out[y * gw + x]) { if (a < 0) a = x; b = x; } return a < 0 ? 0 : b - a + 1; };
+    const touches = any && cnt ? (() => { let t = 0, rows = 0; for (let y = y0; y <= y1; y++) { rows++; if (!out[y * gw] || !out[y * gw + gw - 1]) t++; } return t / Math.max(1, rows); })() : 0;
+    return {gw, gh, out, any, cw: W / gw, ch: H / gh, box: cnt ? {x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1} : null, keystone: any && cnt && y1 - y0 > 10 ? Math.abs(Math.log(Math.max(1, widthAt(0.12)) / Math.max(1, widthAt(0.88)))) : 0, touches};
+  }
+  // the angle of the rows of print, from how dark each pixel is (a blurred photo has few pixels dark enough to count as ink)
+  function skewEst(flat, w, h) {
+    const xs = [], ys = [], ws = [];
+    for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) { const v = flat[y * w + x]; if (v < 225) { xs.push(x - w / 2); ys.push(y); ws.push(225 - v); } }
+    if (xs.length < 200) return 0;
+    const PAD = Math.ceil(w / 2 * Math.tan(9 * Math.PI / 180) / 3) + 2, hist = new Float32Array(Math.ceil(h / 3) + 2 * PAD + 2);
+    const score = th => {
+      const t = Math.tan(th * Math.PI / 180); hist.fill(0);
+      for (let i = 0; i < xs.length; i++) { const k = Math.round((ys[i] - xs[i] * t) / 3) + PAD; if (k >= 0 && k < hist.length) hist[k] += ws[i]; }   // bins as wide as the sampling step
+      let sc = 0; for (let k = 1; k < hist.length; k++) { const d = hist[k] - hist[k - 1]; sc += d * d; } return sc;
+    };
+    let best = 0, bs = score(0);
+    for (let th = -8; th <= 8.001; th += 0.5) { const sc = score(th); if (sc > bs * 1.01) { bs = sc; best = th; } }
+    const c0 = best; for (let th = c0 - 0.4; th <= c0 + 0.401; th += 0.1) { const sc = score(th); if (sc > bs) { bs = sc; best = th; } }
+    return Math.round(best * 10) / 10;
+  }
+  // what the check measures, and from what point a photo is too poor to read well (set on test photos: harness/checkcal.py)
+  // (a shadow or a dim room hardly matter: the reader evens out the light. Small print, blur, a tilted phone and a turned receipt do.)
+  const CHECK = {pitchBad: 14, pitchWeak: 21, sharpBad: 0.3, sharpWeak: 0.45, dark: 40, shade: 0.4, faded: 150, skewWeak: 2.5, skewBad: 4, angleWeak: 0.1, angleBad: 0.13, cutEdge: 0.6};
+  async function photoCheck(src) {
+    const bmp = await bitmapOf(src);
+    const W0 = bmp.naturalWidth || bmp.width, H0 = bmp.naturalHeight || bmp.height;
+    const B = backgroundOf(bmp, W0, H0), box = B.box || {x: 0, y: 0, w: B.gw, h: B.gh};
+    const rx = Math.floor(box.x * B.cw), ry = Math.floor(box.y * B.ch), rw = Math.min(W0 - rx, Math.ceil(box.w * B.cw)), rh = Math.min(H0 - ry, Math.ceil(box.h * B.ch));
+    const s = Math.min(1, 900 / rw), w = Math.max(40, Math.round(rw * s)), h = Math.max(40, Math.round(rh * s));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d', {willReadFrequently: true}); g.imageSmoothingQuality = 'high';
+    g.drawImage(bmp, rx, ry, rw, rh, 0, 0, w, h);
+    const N = w * h, outside = new Uint8Array(N);
+    if (B.any) for (let y = 0; y < h; y++) { const gy = Math.min(B.gh - 1, Math.floor((ry + y / s) / B.ch)); for (let x = 0; x < w; x++) if (B.out[gy * B.gw + Math.min(B.gw - 1, Math.floor((rx + x / s) / B.cw))]) outside[y * w + x] = 1; }
+    const p = g.getImageData(0, 0, w, h).data, gray = new Float32Array(N);
+    for (let i = 0, j = 0; j < N; i += 4, j++) gray[j] = outside[j] ? 255 : (p[i] * 299 + p[i + 1] * 587 + p[i + 2] * 114) / 1000;
+    // the light on the paper: the brightest value in each cell, then divided out
+    const cell = 16, bw = Math.ceil(w / cell), bh = Math.ceil(h / cell), bg = new Float32Array(bw * bh), cellIn = new Uint8Array(bw * bh);
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+      let mx = 0, inside = 0;
+      for (let y = by * cell; y < Math.min(h, by * cell + cell); y += 2) for (let x = bx * cell; x < Math.min(w, bx * cell + cell); x += 2) { const k = y * w + x; if (outside[k]) continue; inside++; if (gray[k] > mx) mx = gray[k]; }
+      bg[by * bw + bx] = inside ? mx : 255; cellIn[by * bw + bx] = inside > 16 ? 1 : 0;
+    }
+    const bgAt = (x, y) => { const fx = Math.min(bw - 1, Math.max(0, x / cell - 0.5)), fy = Math.min(bh - 1, Math.max(0, y / cell - 0.5)), x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(bw - 1, x0 + 1), y1 = Math.min(bh - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+      return (bg[y0 * bw + x0] * (1 - ax) + bg[y0 * bw + x1] * ax) * (1 - ay) + (bg[y1 * bw + x0] * (1 - ax) + bg[y1 * bw + x1] * ax) * ay; };
+    let flat = new Uint8ClampedArray(N);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = y * w + x; flat[k] = outside[k] ? 255 : Math.min(255, gray[k] * 255 / Math.max(40, bgAt(x, y))); }
+    // straightened, so the rows of print run level
+    const skew = skewEst(flat, w, h);
+    if (Math.abs(skew) >= 1) {
+      const out = new Uint8ClampedArray(N).fill(255), t = skew * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t), cx = w / 2, cy = h / 2;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const dx = x - cx, dy = y - cy, sx = Math.round(cx + dx * cs - dy * sn), sy = Math.round(cy + dx * sn + dy * cs); if (sx >= 0 && sx < w && sy >= 0 && sy < h) out[y * w + x] = flat[sy * w + sx]; }
+      flat = out;
+    }
+    // the distance from one row of print to the next: the strongest repeat in the ink, row by row
+    const xa = Math.round(w * 0.04), xb = Math.round(w * 0.96), prof = new Float32Array(h);
+    for (let y = 0; y < h; y++) { let sum = 0; for (let x = xa; x < xb; x += 2) sum += 255 - flat[y * w + x]; prof[y] = sum; }
+    let mean = 0; for (let y = 0; y < h; y++) mean += prof[y]; mean /= h;
+    const pr = prof.map(v => v - mean); let r0 = 0; for (let y = 0; y < h; y++) r0 += pr[y] * pr[y];
+    const maxLag = Math.min(Math.floor(h / 3), 400), ac = new Float32Array(maxLag + 2);
+    for (let lag = 3; lag <= maxLag + 1 && lag < h; lag++) { let s2 = 0; for (let y = 0; y + lag < h; y++) s2 += pr[y] * pr[y + lag]; ac[lag] = r0 ? s2 / r0 : 0; }
+    const peaks = []; for (let lag = 4; lag <= maxLag; lag++) if (ac[lag] > 0.12 && ac[lag] > ac[lag - 1] && ac[lag] >= ac[lag + 1]) peaks.push(lag);
+    const top = peaks.reduce((m, l) => Math.max(m, ac[l]), 0);
+    let first = peaks.find(l => ac[l] >= top * 0.75) || 0;
+    // receipts that print each product on two rows repeat every two rows: the row itself is half of that
+    const half = first ? peaks.find(l => Math.abs(l - first / 2) <= Math.max(2, first * 0.08)) : 0;
+    if (half && ac[half] >= top * 0.2) first = half;
+    const pitch = first / s;
+    const bands = (() => { const d4 = new Uint8ClampedArray(N * 4); for (let k = 0; k < N; k++) d4[k * 4] = flat[k]; return bandsOf(d4, w, h, xa, xb); })();
+    const M = {w: W0, h: H0, paper: B.any, paperW: Math.round(rw), rows: bands.length, pitch: Math.round(pitch * 10) / 10, rep: Math.round(top * 100) / 100};
+    const issues = [], add = (key, level, text, fix) => issues.push({key, level, text, fix});
+    if (!first) {
+      add('notext', 'block', 'לא מצאתי בתמונה שורות של קבלה.', 'צלם את הקבלה מקרוב, כשהיא שטוחה על משטח כהה.');
+      return {ok: false, issues, metrics: M};
+    }
+    // light: how bright the paper is, how even, how dark the print
+    const bgIn = []; for (let k = 0; k < bw * bh; k++) if (cellIn[k]) bgIn.push(bg[k]);
+    M.bright = Math.round(pct(bgIn, 0.5)); M.shade = Math.round(pct(bgIn, 0.1) / Math.max(1, pct(bgIn, 0.9)) * 100) / 100;
+    const inkOf = b => { const a = []; for (let y = b[0]; y < b[1]; y++) for (let x = xa; x < xb; x += 2) { const v = flat[y * w + x]; if (v < 200) a.push(v); } return a.length > 20 ? pct(a, 0.05) : 255; };
+    const inks = bands.length >= 3 ? bands.map(inkOf) : [];
+    M.ink = inks.length ? Math.round(pct(inks, 0.5)) : 0; M.fadedRows = inks.filter(v => v > CHECK.faded).length;
+    M.skew = skew;
+    // sharpness: rows of print drawn again from the photo at one size (28 px from row to row), then how steep their edges are
+    const k = 28 / pitch, ratios = [], seg = Math.max(1, Math.floor(h / 8));
+    for (let i = 0; i < 8; i++) {
+      let yb = -1, vb = -1; for (let y = i * seg; y < Math.min(h, (i + 1) * seg); y++) if (prof[y] > vb) { vb = prof[y]; yb = y; }
+      if (yb < 0 || vb < mean * 1.2) continue;
+      const sy = Math.max(0, ry + yb / s - pitch), sh = Math.min(H0 - sy, pitch * 2), sx = rx + xa / s, sw = (xb - xa) / s;
+      const dw = Math.max(20, Math.round(sw * k)), dh = Math.max(8, Math.round(sh * k));
+      if (dw * dh > 3e6) continue;
+      const cc = document.createElement('canvas'); cc.width = dw; cc.height = dh;
+      const cg = cc.getContext('2d', {willReadFrequently: true}); cg.imageSmoothingQuality = 'high'; cg.drawImage(bmp, sx, sy, sw, sh, 0, 0, dw, dh);
+      const q = cg.getImageData(0, 0, dw, dh).data, L = new Float32Array(dw * dh);
+      for (let a = 0, j = 0; j < dw * dh; a += 4, j++) L[j] = (q[a] * 299 + q[a + 1] * 587 + q[a + 2] * 114) / 1000;
+      const lum = [], grad = [];
+      for (let y = 0; y < dh - 1; y++) for (let x = 0; x < dw - 1; x++) { const j = y * dw + x; lum.push(L[j]); grad.push(Math.abs(L[j + 1] - L[j]) + Math.abs(L[j + dw] - L[j])); }
+      const con = pct(lum, 0.97) - pct(lum, 0.03);
+      if (con < 30) continue;
+      const gs = Float32Array.from(grad).sort(), n2 = Math.max(1, Math.floor(gs.length * 0.02)); let tsum = 0; for (let j = gs.length - n2; j < gs.length; j++) tsum += gs[j];
+      ratios.push(tsum / n2 / con);
+    }
+    M.sharp = ratios.length ? Math.round(pct(ratios, 0.5) * 100) / 100 : 0;
+    M.angle = Math.round(B.keystone * 100) / 100;
+    {   // print that runs into the photo's side edges is cut off
+      let touch = 0;
+      for (const b of bands) { let n = 0; for (let y = b[0]; y < b[1]; y++) for (const x of [0, 1, w - 2, w - 1]) if (flat[y * w + x] < 110) n++; if (n >= 2) touch++; }
+      M.cut = bands.length ? Math.round(touch / bands.length * 100) / 100 : 0;
+    }
+    // what each measure means for reading, and what to do about it
+    if (M.pitch < CHECK.pitchBad) add('small', 'block', 'האותיות קטנות מדי בתמונה.', 'צלם קרוב יותר, כך שהקבלה תמלא את רוחב התמונה. קבלה ארוכה מצלמים בכמה חלקים.');
+    else if (M.pitch < CHECK.pitchWeak) add('small', 'warn', 'האותיות קטנות בתמונה, וחלק מהשורות עלולות להיקרא לא נכון.', 'כדאי לצלם קרוב יותר. קבלה ארוכה מצלמים בכמה חלקים.');
+    if (M.sharp && M.sharp < CHECK.sharpBad) add('blur', 'block', 'התמונה לא חדה.', 'החזק את הטלפון יציב, גע במסך על הקבלה כדי למקד, וצלם שוב.');
+    else if (M.sharp && M.sharp < CHECK.sharpWeak) add('blur', 'warn', 'התמונה קצת מטושטשת.', 'כדאי לצלם שוב ביד יציבה, אחרי שהמצלמה מתמקדת.');
+    if (M.bright < CHECK.dark) add('dark', 'block', 'התמונה חשוכה מדי.', 'צלם באור טוב יותר, ליד חלון או מתחת למנורה, בלי פלאש.');
+    else if (M.shade < CHECK.shade) add('shade', 'warn', 'יש צל או אור לא אחיד על הקבלה.', 'הזז את הטלפון או את האור כך שהצל של היד לא ייפול על הקבלה.');
+    if (M.fadedRows >= Math.max(2, bands.length * 0.15) || M.ink > CHECK.faded) add('faded', 'warn', 'חלק מהשורות דהויות או בהירות מדי.', 'צלם בלי פלאש ובלי השתקפות. קבלה דהויה כדאי לצלם קרוב.');
+    if (Math.abs(M.skew) >= CHECK.skewBad) add('skew', 'block', 'הקבלה עקומה מאוד בתמונה.', 'סובב את הטלפון או את הקבלה כך שהשורות יהיו ישרות, וצלם שוב.');
+    else if (Math.abs(M.skew) >= CHECK.skewWeak) add('skew', 'warn', 'הקבלה קצת עקומה בתמונה.', 'כדאי לסובב את הטלפון כך שהשורות יהיו ישרות.');
+    if (M.angle >= CHECK.angleBad) add('angle', 'block', 'הקבלה צולמה בזווית, וחלק מהשורות לא ייקראו נכון.', 'החזק את הטלפון ישר מעל הקבלה, מקביל לשולחן, וצלם שוב.');
+    else if (M.angle >= CHECK.angleWeak) add('angle', 'warn', 'הקבלה צולמה בזווית קלה.', 'כדאי להחזיק את הטלפון ישר מעל הקבלה, מקביל לשולחן.');
+    if (M.cut >= CHECK.cutEdge) add('cut', 'warn', 'הקבלה נחתכת בצד התמונה.', 'הרחק מעט את הטלפון, כך שכל רוחב הקבלה ייכנס.');
+    return {ok: !issues.some(i => i.level === 'block'), issues, metrics: M};
+  }
+  window.hhPhotoCheck = photoCheck;
   window.hhOcrMsg = e => {
     const c = e && e.code;
     if (c === 'script') return 'קורא הקבלות לא נטען בתצוגה הזו.';
@@ -4382,7 +4570,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
   };
 
   let ov, ttl, inner, stA, stB, stC, goBtn, secBtn, errBox;
-  let pagesBox, camIn, galIn, camBtn, moreIn, pickHint;
+  let pagesBox, camIn, galIn, camBtn, moreIn, pickHint, qcBox;
   let scanImg, progI, statP, steps;
   let verdict, checksBox, fStore, fDate, fCat, payBox, methBox, shotBox, zoomBtn, hideBtn, tabs, tablePanel, textPanel, rowsBox, cntSpan, sumB, discLine, discB, depLine, depIn, xLine, xIn, payIn;
   let S = null, markEl = null;
@@ -4413,7 +4601,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
   function moneyIn(cls) { const i = H('input', cls); i.type = 'text'; i.inputMode = 'decimal'; i.autocomplete = 'off'; i.dir = 'ltr'; i.placeholder = '0.00'; return i; }
 
   function build() {
-    ov = H('div', 'sc-ov'); ov.hidden = true; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    ov = H('div', 'sc-ov'); ov.hidden = true; ov.dir = 'rtl'; ov.lang = 'he'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
     const top = H('div', 'sc-top'); ttl = H('h2', null, 'סריקת קבלה'); ttl.id = 'sc-title'; ttl.tabIndex = -1; ov.setAttribute('aria-labelledby', 'sc-title');
     const x = H('button', 'sc-close', 'סגירה'); x.type = 'button'; x.addEventListener('click', close);
     top.append(ttl, x);
@@ -4429,14 +4617,18 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     galIn = H('input', 'hh-vh'); galIn.type = 'file'; galIn.accept = 'image/*'; galIn.multiple = true; galIn.tabIndex = -1; galIn.setAttribute('aria-label', 'קבלה מהגלריה');
     moreIn = H('input', 'hh-vh'); moreIn.type = 'file'; moreIn.accept = 'image/*'; moreIn.multiple = true; moreIn.tabIndex = -1; moreIn.setAttribute('aria-label', 'עוד חלק של הקבלה');
     if (inWebView) camBtn.hidden = true;   // the camera does not open inside the Claude app; the gallery does
-    camBtn.addEventListener('click', () => camIn.click()); galBtn.addEventListener('click', () => galIn.click());
-    camIn.addEventListener('change', async () => { const fs = [...(camIn.files || [])]; camIn.value = ''; if (fs.length) await addFiles(fs, false, true); });
-    galIn.addEventListener('change', async () => { const fs = [...(galIn.files || [])]; galIn.value = ''; if (fs.length) await addFiles(fs, false); });
+    camBtn.addEventListener('click', () => { S.retake = null; camIn.click(); }); galBtn.addEventListener('click', () => { S.retake = null; galIn.click(); });
+    camIn.addEventListener('change', async () => { const fs = [...(camIn.files || [])]; camIn.value = ''; if (!fs.length) return; if (S.retake != null) await retake(fs[0]); else await addFiles(fs, false, true); });
+    galIn.addEventListener('change', async () => { const fs = [...(galIn.files || [])]; galIn.value = ''; if (!fs.length) return; if (S.retake != null) await retake(fs[0]); else await addFiles(fs, false); });
     moreIn.addEventListener('change', async () => { const fs = [...(moreIn.files || [])]; moreIn.value = ''; if (fs.length) await addFiles(fs, true); });
     pick.append(camBtn, galBtn);
     pagesBox = H('div', 'sc-pages');
     pickHint = H('p', 'sc-hint');
-    stA.append(H('p', 'sc-hint', 'צלם את כל הקבלה, ישר ובאור טוב. קבלה ארוכה אפשר לצלם בכמה חלקים, עד ' + MAXP + '. כדאי ששורה או שתיים יופיעו גם בחלק הבא. כל החלקים צריכים להיות מאותה קבלה.'), pick, pagesBox, pickHint, camIn, galIn, moreIn);
+    const how = H('details', 'sc-how'), howS = H('summary', null, 'איך מצלמים כדי שהקריאה תצליח'), howL = H('ol');
+    for (const t of ['מניחים את הקבלה שטוחה על משטח כהה, בלי קיפולים.', 'מצלמים ישר מלמעלה, הטלפון מקביל לקבלה.', 'הקבלה ממלאת כמעט את כל רוחב התמונה.', 'קבלה ארוכה מצלמים בחלקים של כ־15 שורות, ושתי שורות מכל חלק מופיעות גם בחלק הבא.', 'אור יום או אור תקרה, בלי פלאש ובלי הצל של היד.', 'מצלמים משם החנות ועד "לתשלום". את ספח האשראי לא צריך.']) howL.append(H('li', null, t));
+    how.append(howS, howL);
+    qcBox = H('div', 'sc-qc'); qcBox.setAttribute('role', 'status'); qcBox.setAttribute('aria-live', 'polite');
+    stA.append(H('p', 'sc-hint', 'צלם את כל הקבלה, ישר ובאור טוב. קבלה ארוכה אפשר לצלם בכמה חלקים, עד ' + MAXP + '. כל החלקים צריכים להיות מאותה קבלה.'), how, pick, pagesBox, qcBox, pickHint, camIn, galIn, moreIn);
 
     // scanning: the three stages, then the photo with the sweep
     stB = H('div'); stB.style.cssText = 'display:flex;flex-direction:column;gap:12px';
@@ -4519,7 +4711,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
   function stage(s) {
     S.stage = s; stA.hidden = s !== 'pick'; stB.hidden = s !== 'scan'; stC.hidden = s !== 'check';
     errBox.hidden = true;
-    if (s === 'pick') { goBtn.hidden = false; goBtn.textContent = 'לסרוק'; goBtn.disabled = !S.shots.length; secBtn.hidden = true; }
+    if (s === 'pick') { goBtn.hidden = false; goBtn.textContent = goLabel(); goBtn.disabled = !S.shots.length; secBtn.hidden = true; }
     if (s === 'scan') { goBtn.hidden = true; secBtn.hidden = false; secBtn.textContent = 'ביטול'; }
     if (s === 'check') {
       goBtn.hidden = false; goBtn.disabled = false; goBtn.textContent = S.mode === 'edit' ? 'שמירת השינויים' : 'שמירת ההוצאה';
@@ -4531,10 +4723,57 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       const p = H('div', 'sc-page'), im = H('img'); im.alt = 'חלק ' + (i + 1) + ' של הקבלה'; im.src = s.url;
       const del = H('button'); del.type = 'button'; del.setAttribute('aria-label', 'הסרת חלק ' + (i + 1)); del.append(icon('x', 16));
       del.addEventListener('click', () => { URL.revokeObjectURL(s.url); S.shots.splice(i, 1); drawPages(); stage('pick'); });
-      p.append(im, H('b', null, String(i + 1)), del); return p;
+      p.append(im, H('b', null, String(i + 1)), del);
+      const st = qcState(s);
+      if (st) { const m = H('span', 'sc-qmark ' + st); m.setAttribute('aria-label', st === 'good' ? 'התמונה טובה' : st === 'wait' ? 'בודק את התמונה' : 'יש בעיה בתמונה'); if (st === 'good') m.append(icon('check', 14)); else if (st !== 'wait') m.append(document.createTextNode('!')); p.append(m); }
+      if (st === 'bad' || st === 'weak') p.classList.add(st);
+      return p;
     }));
+    drawQc();
     const n = S.shots.length;
     pickHint.textContent = !n ? '' : n < MAXP ? 'יש ' + (n === 1 ? 'חלק אחד' : n + ' חלקים') + '. אפשר להוסיף עוד חלק של אותה קבלה, או ללחוץ "לסרוק".' : 'יש ' + n + ' חלקים, המקסימום לקבלה אחת.';
+  }
+  // ---------- the photo check, right after each photo: what is wrong with it, and how to take it again ----------
+  const goLabel = () => S && S.shots.some(x => x.check && !x.check.ok) ? 'לסרוק בכל זאת' : 'לסרוק';
+  const qcState = s => !window.hhPhotoCheck ? '' : !s.check ? 'wait' : !s.check.ok ? 'bad' : s.check.issues.length ? 'weak' : 'good';
+  async function checkShots() {
+    if (!window.hhPhotoCheck || !S) return;
+    const me = S;
+    for (const s of S.shots) {
+      if (s.check || s.checking) continue;
+      s.checking = true;
+      try { s.check = await window.hhPhotoCheck(s.file || s.blob); } catch (e) { s.check = {ok: true, issues: [], metrics: {}}; }
+      s.checking = false;
+      if (S !== me) return;
+      drawPages(); if (S.stage === 'pick') goBtn.textContent = goLabel();
+    }
+  }
+  function drawQc() {
+    if (!qcBox) return;
+    qcBox.replaceChildren();
+    const shots = S ? S.shots : [];
+    if (!shots.length || !window.hhPhotoCheck) return;
+    if (shots.some(x => !x.check)) { qcBox.append(H('p', 'sc-qwait', 'בודק את התמונה…')); return; }
+    const bad = shots.map((x, i) => ({x, i})).filter(o => o.x.check.issues.length);
+    if (!bad.length) { const ok = H('p', 'sc-qok'); ok.append(icon('check', 16), H('span', null, shots.length === 1 ? 'התמונה נראית טובה לקריאה.' : 'התמונות נראות טובות לקריאה.')); qcBox.append(ok); return; }
+    for (const {x, i} of bad) {
+      const row = H('div', 'sc-qrow' + (x.check.ok ? '' : ' bad')), list = H('ul');
+      const iss = x.check.issues.slice().sort((a, b) => (a.level === 'block' ? 0 : 1) - (b.level === 'block' ? 0 : 1)).slice(0, 2);
+      for (const it of iss) { const li = H('li'); li.append(H('b', null, it.text), H('span', null, it.fix)); list.append(li); }
+      const again = H('button', 'sc-link'); again.type = 'button'; again.append(icon('camera', 16), H('span', null, 'לצלם שוב את ' + (shots.length > 1 ? 'חלק ' + (i + 1) : 'התמונה')));
+      again.addEventListener('click', () => { S.retake = i; (camBtn.hidden ? galIn : camIn).click(); });
+      row.append(H('p', 'sc-qtitle', shots.length > 1 ? 'חלק ' + (i + 1) : 'התמונה'), list, again);
+      qcBox.append(row);
+    }
+    if (bad.some(o => !o.x.check.ok)) qcBox.append(H('p', 'sc-hint', 'אפשר גם לסרוק בכל זאת, אבל אז כדאי לבדוק כל שורה בטבלה.'));
+  }
+  async function retake(f) {
+    const i = S.retake; S.retake = null;
+    if (i == null || !S.shots[i]) return addFiles([f], false, true);
+    try { const s = await shrink(f); s.url = URL.createObjectURL(s.blob || f); URL.revokeObjectURL(S.shots[i].url); S.shots[i] = s; }
+    catch (e) { err('לא הצלחתי לפתוח את התמונה. נסה לצלם שוב.'); return; }
+    S.dirty = true; drawPages(); stage('pick');
+    await checkShots();
   }
   async function addFiles(files, rescan, fromCam) {
     const room = MAXP - S.shots.length - S.ids.length;
@@ -4543,11 +4782,17 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       for (const f of files.slice(0, room)) { const s = await shrink(f); s.url = URL.createObjectURL(s.blob || f); S.shots.push(s); }
     } catch (e) { err('לא הצלחתי לפתוח את התמונה. נסה לצלם שוב.'); return; }
     S.dirty = true;
-    if (rescan) { drawPages(); scan(); return; }
+    const me = S;
+    if (rescan) {   // one more part from the check screen: read again, unless the new photo is too poor
+      drawPages(); await checkShots(); if (S !== me) return;
+      if (S.shots.some(x => x.check && !x.check.ok)) { stage('pick'); return; }
+      scan(); return;
+    }
     drawPages(); stage('pick');
     if (files.length > room) err('לקחתי רק ' + room + ' תמונות. אפשר עד ' + MAXP + ' לקבלה אחת.');
-    // one photo from the gallery is read right away; a camera shot waits, maybe for the next part of the receipt
-    if (!fromCam && S.shots.length && !S.ids.length && files.length >= 1 && S.autoScan) scan();
+    await checkShots(); if (S !== me || S.stage !== 'pick') return;
+    // photos from the gallery are read right away when they look good; a camera shot waits, maybe for the next part of the receipt
+    if (!fromCam && S.shots.length && !S.ids.length && S.autoScan && S.shots.every(x => !x.check || x.check.ok)) scan();
   }
   async function sources() {
     const out = [];
