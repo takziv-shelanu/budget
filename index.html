@@ -4569,6 +4569,22 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     return out;
   };
 
+  // names the family fixed before, by product code: the same code on a new receipt gets the saved name (the newest receipt wins)
+  const codeNames = () => {
+    const m = new Map();
+    for (const e of (window.hhEntries || []).slice().sort((x, y) => String(x.date || '').localeCompare(String(y.date || '')))) {
+      if (!Array.isArray(e.items)) continue;
+      for (const it of e.items) { const c = String(it && it.code || '').replace(/\D/g, ''), n = String(it && it.name || '').trim(); if (c.length < 6 || n.length < 2 || n === 'מוצר' || /^שאר המוצרים/.test(n)) continue; m.set(c, n); }
+    }
+    return m;
+  };
+  function applyCodes(r) {
+    if (!r || !Array.isArray(r.items)) return r;
+    const m = codeNames(); if (!m.size) return r;
+    for (const it of r.items) { const c = String(it.code || '').replace(/\D/g, ''); if (c.length >= 6 && m.has(c)) { it.name = m.get(c); it.learned = true; } }
+    return r;
+  }
+
   let ov, ttl, inner, stA, stB, stC, goBtn, secBtn, errBox;
   let pagesBox, camIn, galIn, camBtn, moreIn, pickHint, qcBox;
   let scanImg, progI, statP, steps;
@@ -4840,6 +4856,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     try {
       if (typeof window.hhOcrRead !== 'function') throw Object.assign(new Error('script'), {code: 'script'});
       res = await window.hhOcrRead(await sources(), {say, stage: onStage, store: '', known: known()});
+      res = applyCodes(res);
     } catch (e) { fail = window.hhOcrMsg ? window.hhOcrMsg(e) : 'לא הצלחתי לקרוא את הקבלה.'; }
     window.hhScanBusy = false;
     if (!mine()) return;
@@ -4881,7 +4898,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       const disc = w._disc && w._disc.isConnected ? Math.abs(pnum(w._disc.value)) || 0 : 0;
       const a = isFinite(amount) ? r2(amount) : 0;
       it.name = n.value.trim(); it.price = r2(a - disc);
-      for (const k of ['fixed', 'warn', 'calc', 'orig', 'disc']) delete it[k];
+      for (const k of ['fixed', 'warn', 'calc', 'orig', 'disc', 'learned']) delete it[k];
       if (disc > 0) { it.orig = a; it.disc = r2(disc); } else delete it.promo;
       if (it.unit && it.qty && !it.units && Math.abs(r2(it.unit * it.qty) - a) > 0.02) { delete it.unit; delete it.qty; }
       return it;
