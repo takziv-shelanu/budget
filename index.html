@@ -1511,10 +1511,11 @@ function allCats() {
   window.hhLearn.forEach(l => l.category && s.add(l.category));
   return [...s];
 }
+function guessCatLive(item) { const k = norm(item); if (k.length < 2) return ''; const g = guessCat(item); return g === 'אחר' ? '' : g; }
 const itemValue = () => { const i = document.getElementById('f-item'); return i ? i.value : ''; };
 dash.draw('catchips', box => {
   box.replaceChildren();
-  const guess = guessCat(itemValue());
+  const guess = guessCatLive(itemValue());
   const chosen = window.hhNewCat ? null : (window.hhPick || guess);
   for (const c of allCats()) {
     const b = el('button', 'hh-cat' + (c === chosen ? ' on' : '') + (c === chosen && !window.hhPick ? ' auto' : ''));
@@ -1540,7 +1541,8 @@ dash.draw('catchips', box => {
 dash.draw('cathint', e => {
   if (window.hhNewCat) { e.textContent = 'הקטגוריה החדשה תישמר ותופיע ברשימה בפעם הבאה.'; return; }
   if (window.hhPick) { e.textContent = 'בחרת ידנית. בפעם הבאה זה ייבחר לבד.'; return; }
-  e.textContent = itemValue().trim() ? 'נבחר אוטומטית לפי מה שכתבת. אפשר להחליף בלחיצה.' : 'כתוב על מה הוצאת והקטגוריה תיבחר לבד.';
+  const t = itemValue().trim();
+  e.textContent = !t ? 'כתוב על מה הוצאת והקטגוריה תיבחר לבד.' : guessCatLive(t) ? 'נבחר אוטומטית לפי מה שכתבת. אפשר להחליף בלחיצה.' : t.length < 2 ? 'המשך לכתוב, הקטגוריה תיבחר לבד.' : 'לא זיהיתי קטגוריה. בחר אחת, אחרת זה יישמר כ"אחר".';
 });
 function syncNewCat() { document.querySelectorAll('#f-newcat').forEach(f => { f.hidden = !window.hhNewCat; }); }
 dash.draw('formstatus', e => { e.textContent = window.hhStatus; });
@@ -1766,7 +1768,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
   if (arrive === '#add' || fromCamera) { sheet.hidden = false; if (openBtn) openBtn.hidden = true; }
   if (fromCamera && camBtn) camBtn.classList.add('big');
   if (closeBtn) closeBtn.addEventListener('click', () => { sheet.hidden = true; if (openBtn) openBtn.hidden = false; });
-  itemEl.addEventListener('input', () => { dash.draw('catchips'); dash.draw('cathint'); });
+  itemEl.addEventListener('input', () => { if (!itemEl.value.trim() && !window.hhNewCat) window.hhPick = null; dash.draw('catchips'); dash.draw('cathint'); });
   window.hhSetMethod = m => {
     window.hhMethod = m;
     document.querySelectorAll('.hh-seg [data-method]').forEach(x => {
