@@ -3648,12 +3648,25 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       // skipped rows, and rows that read as scraps, are read again on their own at twice the size
       for (const l of L) {
         const sig = (l.t.match(/[א-תA-Za-z0-9]/g) || []).length;
-        if (!l.missed && ((sig >= 4 && l.conf >= 40) || rescues >= 24)) continue;
+        const noDate = /תאריך/.test(l.t) && !/\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(l.t);   // the date row of an app receipt is in big type and reads badly
+        if (!l.missed && !noDate && ((sig >= 4 && l.conf >= 40) || rescues >= 24)) continue;
         const top = Math.max(0, Math.round(l.sa - 6)), hh = Math.min(s.h - top, Math.round(l.sb - l.sa + 12));
         if (hh < 10) continue;
         rescues++;
-        const r = textOf(await cropRead(E, E.text, s.canvas, {x: 0, y: top, w: s.w, h: hh}, 2, 7));
-        if (/[א-ת]{2,}|\d[.,]\d{2}/.test(r.t) && (r.conf > l.conf + 5 || sig < 4)) { l.t = r.t; l.conf = r.conf; l.rescued = true; }
+        let r = textOf(await cropRead(E, E.text, s.canvas, {x: 0, y: top, w: s.w, h: hh}, 2, 7));
+        if (noDate && !/\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(r.t)) {   // the big date, without the label and the grey band around it
+          for (const [x0, w0, sc] of [[0, 0.7, 2], [0, 0.7, 1], [0, 1, 1], [0.04, 0.6, 2]]) {
+            const r2 = textOf(await cropRead(E, E.text, s.canvas, {x: Math.round(s.w * x0), y: top, w: Math.round(s.w * w0), h: hh}, sc, 7));
+            if (/\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(r2.t)) { r = r2; break; }
+          }
+          if (!/\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(r.t)) for (const [x0, w0, sc] of [[0, 0.6, 2], [0, 0.6, 1], [0.04, 0.55, 2]]) {   // the digits-only reader
+            const r3 = textOf(await cropRead(E, E.nums, s.canvas, {x: Math.round(s.w * x0), y: top, w: Math.round(s.w * w0), h: hh}, sc, 7));
+            const dm = r3.t.replace(/\s/g, '').match(/(\d{1,2})[./-](\d{2})[./-](20\d{2})/);
+            if (dm) { r = {t: dm[1] + '.' + dm[2] + '.' + dm[3], conf: r3.conf}; break; }
+          }
+        }
+        if (noDate && /\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(r.t)) { l.t = 'תאריך ' + r.t.replace(/תאריך/g, '').trim(); l.conf = Math.max(l.conf, r.conf); l.rescued = true; }
+        else if (/[א-ת]{2,}|\d[.,]\d{2}/.test(r.t) && (r.conf > l.conf + 5 || sig < 4)) { l.t = r.t; l.conf = r.conf; l.rescued = true; }
       }
       // product names that did not read: the row again, twice as large, without the price box at the left
       for (const l of L) {
@@ -3957,6 +3970,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     const t = l.t, amt = l.amt, heb = (t.match(/[א-ת]/g) || []).length;
     if (TOTALRE.test(t) && !/תשלומים/.test(t)) return 'total';
     if (SUBRE.test(t)) return 'subtotal';
+    if (/^[\s\d.,xX×]*מוגבל/.test(t) && heb < 14) return 'info';   // "limited to 3 per customer", with its unit price: a note under the product
     if (COUNTRE.test(t)) return 'count';
     if (SAVERE.test(t)) return 'savings';
     if (SUMRE.test(t)) return 'total1';
@@ -4075,7 +4089,9 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       const pos = cls.length ? cls.reduce((a, c) => a + c, 0) / cls.length : 1;
       const dm = L.map(l => l.t).join('\n').match(/(?<!\d)(\d{1,2})[\/.\-](\d{1,2})[\/.\-](20\d{2}|\d{2})(?!\d)/);
       const date = dm && +dm[2] >= 1 && +dm[2] <= 12 && +dm[1] >= 1 && +dm[1] <= 31 ? dm[1].padStart(2, '0') + dm[2].padStart(2, '0') + dm[3].slice(-2) : '';
-      return {i, L, pos, date, store: storeIn(L.map(l => l.t).join('\n')), head: top.some(l => storeIn(l.t)), total: tBest, sure: tN >= 2};
+      // app receipts: the table's own header row starts the products; the receipt, till and order numbers end the receipt
+      const tbl = L.some(l => /(שם\s*פריט|תיאור|תאור)/.test(l.t) && /(כמות|סכום|מחיר)/.test(l.t)), tail = L.some(l => /מספר\s*(קבלה|קופה|הזמנה)/.test(l.t));
+      return {i, L, pos, date, store: storeIn(L.map(l => l.t).join('\n')), head: top.some(l => storeIn(l.t)), tbl, tail, total: tBest, sure: tN >= 2};
     });
     const base = P.find(p => p.store), mixed = [];
     for (const p of P) if (base && p.store && p.store !== base.store) mixed.push(p.i);
@@ -4094,7 +4110,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       let bs = -Infinity;
       for (const pm of perms(order)) {
         let s = 0; for (let k = 0; k + 1 < pm.length; k++) s += ov[pm[k]][pm[k + 1]].m * 2;
-        if (keep[pm[0]].head) s += 3; if (keep[pm[pm.length - 1]].total) s += 2;
+        if (keep[pm[0]].head) s += 3; if (keep[pm[0]].tbl) s += 6; if (keep[pm[pm.length - 1]].total && !keep[pm[pm.length - 1]].tbl) s += 2; if (keep[pm[pm.length - 1]].tail) s += 6;
         for (let k = 0; k + 1 < pm.length; k++) s -= Math.max(0, keep[pm[k]].pos - keep[pm[k + 1]].pos - 0.2) * 6;   // the slip after the products, the products after the header
         s -= pm.reduce((a, x, k) => a + Math.abs(x - k), 0) * 0.1;
         if (s > bs) { bs = s; order = pm; }
@@ -4157,7 +4173,8 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       if (k === 'subtotal') { afterSub = true; continue; }
       if (afterSub && (k === 'product' || k === 'promo?')) { l.kind = 'total1'; continue; }
       const P = last(), near = P && i - lastAt(P) <= 3;
-      if (k === 'promo?' || (k === 'product' && near && l.amt * 100 < P.amount * 0.6 && simName(l.t, P.name) >= 0.75)) {
+      const ownCode = l.amt > 0 && L[i + 1] && L[i + 1].kind === 'code' && /^\d{1,2}$/.test(String(l.qty || '').replace(/\s/g, ''));   // app receipts: every product row has its own quantity and barcode row
+      if (k === 'promo?' || (k === 'product' && near && !ownCode && l.amt * 100 < P.amount * 0.6 && simName(l.t, P.name) >= 0.75)) {
         k = l.kind = near && Math.abs(l.amt) * 100 <= P.amount ? 'promo' : 'product';
       }
       if (k === 'product') {
@@ -4175,6 +4192,13 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
       if (k === 'detail') {
         const d = detailOf(l);
         if (!d || !d.unit) {
+          // name, weight and price on one row, with the barcode right under it: a product whose weight line was garbled
+          const la1 = l.amt != null && l.amt > 0 ? Math.round(l.amt * 100) : 0, nx1 = L[i + 1], nm1 = nameOf(l.t);
+          if (la1 && nx1 && nx1.kind === 'code' && nm1.replace(/[^א-ת]/g, '').length >= 4 && !(pend >= 0 && i - pend <= 2)) {
+            const NP1 = mk(nm1, la1, candsFrom(decStr(l.t), l.alts), i, l.at); l.kind = 'product';
+            const q1 = String(l.qty || '').replace(/\s/g, ''); if (/^\d{1,2}$/.test(q1) && +q1 > 1 && +q1 <= 30) NP1.cnt = +q1;
+            prods.push(NP1); l.used = prods.length - 1; pend = -1; continue;
+          }
           // "2 units ... 15.00" with the unit price misread, under the product's name row: the row's amount is the product's price
           const la = l.amt != null && l.amt > 0 ? Math.round(l.amt * 100) : 0;
           if (d && la && pend >= 0 && i - pend <= 2 && (!P || lastAt(P) < pend)) {
@@ -4340,6 +4364,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     const units = prods.reduce((a, P) => a + (P.unit ? (P.units ? P.q : 1) : (P.cnt || 1)), 0);
     if (printed) C.push({key: 'count', ok: printed === prods.length || printed === units, text: printed === prods.length || printed === units ? prods.length + ' מוצרים, כמו שכתוב בקבלה.' : 'נמצאו ' + prods.length + ' מוצרים, ובקבלה כתוב ' + printed + ' פריטים. ייתכן שמוצר לא נקרא.'});
     else C.push({key: 'count', ok: true, text: prods.length === 1 ? 'נמצא מוצר אחד.' : 'נמצאו ' + prods.length + ' מוצרים.'});
+    if (!date) C.push({key: 'date', ok: false, text: 'התאריך לא נקרא. הוא נשאר התאריך של היום. תקן אותו לפי הקבלה.'});
     const wp = prods.filter(P => P.unit), wbad = prods.filter(P => P.wbad != null && !P.fixed).length, wfix = prods.filter(P => P.wfix || P.wcalc).length;
     const inN = n => n === 1 ? 'במוצר אחד' : 'ב־' + n + ' מוצרים';
     if (wp.length) C.push({key: 'weight', ok: !wbad, text: wbad ? inN(wbad) + ' הכמות כפול המחיר ליחידה לא יוצא כמו המחיר. ' + (wbad === 1 ? 'הוא מסומן' : 'הם מסומנים') + ' בצהוב.' : inN(wp.length) + ' הכמות כפול המחיר ליחידה מתאים למחיר' + (wfix ? ' (' + (wfix === 1 ? 'מחיר אחד נלקח' : wfix + ' מחירים נלקחו') + ' מהחישוב)' : '') + '.'});
