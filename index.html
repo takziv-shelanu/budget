@@ -2701,12 +2701,17 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     const words = (t.match(/[א-ת]{2,}/g) || []).sort(), nums = (t.match(/\d+(?:[.,]\d+)?/g) || []).sort();
     return 'n' + words.join(' ') + '|' + nums.join(' ');
   };
+  // the product tracking is for the supermarket and for food: no pharmacy receipts, no cleaning products, diapers, paper goods or bottle deposits
+  const NONFOOD = /חיתול|טיטול|רחצה|תחליב גוף|ג'ל (?:כביסה|רחצה)|מגבון|כביסה|מרכך|נוזל כלים|שמפו|סבון|משחת שיניים|מברשת|טואלט|נייר מגבות|נייר אפיה|תבני(?:ת|ות)(?![א-ת])|מפיות|טישו|שקיות (?:אשפה|זבל)|אלומיניום|חד.?פעמי|מטהר|אקונומיקה|ספוג|מגבת|סוללות|נרות|דאודורנט|קרם (?:ידיים|פנים|גוף|הגנה|לחות)|תחבושות|פדים|טמפון|סכו"ם|מנקה|ניקוי|מיחזור|פיקדון|שאר המוצרים/;
+  const groceryEntry = e => e && e.category === 'סופר ותוצרת' && !/פארם|פרם|מרקחת/.test(String(e.store || e.item || ''));
+  const foodItem = it => it && !NONFOOD.test(String(it.name || '')) && String(it.name || '').trim().length >= 2 && String(it.name || '').trim() !== 'מוצר';
   function products() {
     const map = new Map();
     for (const e of window.hhEntries) {
-      if (!Array.isArray(e.items) || !e.items.length) continue;
+      if (!Array.isArray(e.items) || !e.items.length || !groceryEntry(e)) continue;
       const store = (e.store || e.item || '').trim() || 'לא ידוע';
       for (const it of e.items) {
+        if (!foodItem(it)) continue;
         const k = pkey(it); if (k.length < 3) continue;
         if (!map.has(k)) map.set(k, {name: it.name, buys: [], spent: 0});
         const p = map.get(k), unit = it.unit > 0 ? it.unit : it.qty > 0 ? r2(it.price / it.qty) : it.price;
@@ -2727,7 +2732,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     box.replaceChildren();
     const ps = products(), v = window.hhProdView;
     document.querySelectorAll('#prod-seg [data-pv]').forEach(b => { const on = b.dataset.pv === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
-    if (!ps.length) { box.append(mk('p', 'hh-empty', 'צלם קבלה מהסופר בהוספת הוצאה, והמוצרים יופיעו כאן: מה קונים כל פעם, ואיפה זה זול יותר.')); return; }
+    if (!ps.length) { box.append(mk('p', 'hh-empty', 'צלם קבלה מהסופר בהוספת הוצאה, והמוצרים יופיעו כאן: מה קונים כל פעם, ואיפה זה זול יותר. רק אוכל ושתייה מקבלות סופר נכנסים לכאן.')); return; }
     const line = (name, sub, value, cls) => { const r = mk('div', 'hh-pline' + (cls ? ' ' + cls : '')), d = mk('div', null, name); if (sub) d.append(mk('small', null, sub)); r.append(d, mk('b', null, value)); return r; };
     if (v === 'regular' || v === 'once') {
       const rows = ps.filter(p => v === 'regular' ? p.times >= 2 : p.times < 2).sort((a, b) => b.times - a.times || b.spent - a.spent);
@@ -2739,7 +2744,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     // where is it cheaper: products seen in at least two stores
     const cmp = ps.filter(p => p.stores.length >= 2);
     const stores = new Map();
-    for (const e of window.hhEntries) if (Array.isArray(e.items) && e.items.length) { const s = (e.store || e.item || '').trim() || 'לא ידוע'; const o = stores.get(s) || {n: 0, sum: 0, wins: 0}; o.n++; o.sum = r2(o.sum + (+e.amount || 0)); stores.set(s, o); }
+    for (const e of window.hhEntries) if (Array.isArray(e.items) && e.items.length && groceryEntry(e)) { const s = (e.store || e.item || '').trim() || 'לא ידוע'; const o = stores.get(s) || {n: 0, sum: 0, wins: 0}; o.n++; o.sum = r2(o.sum + (+e.amount || 0)); stores.set(s, o); }
     for (const p of cmp) { const o = stores.get(p.stores[0].store); if (o) o.wins++; }
     if (!cmp.length) {
       box.append(mk('p', 'hh-empty', stores.size < 2 ? 'כדי להשוות צריך קבלות משתי חנויות לפחות.' : 'עוד אין מוצר שנקנה בשתי חנויות. כשאותו מוצר יופיע בשתי קבלות, תראה כאן איפה הוא זול יותר.'));
@@ -3043,7 +3048,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
     'קבועים': ['Regulars', 'Постоянные'],
     'משתנים': ['One-offs', 'Разовые'],
     'איפה זול': ['Where it’s cheaper', 'Где дешевле'],
-    'צלם קבלה מהסופר בהוספת הוצאה, והמוצרים יופיעו כאן: מה קונים כל פעם, ואיפה זה זול יותר.': ['Photograph a supermarket receipt when adding an expense, and its items show up here: what you buy every time, and where it’s cheaper.', 'Сфотографируйте чек из супермаркета при добавлении расхода — товары появятся здесь: что вы покупаете постоянно и где дешевле.'],
+    'צלם קבלה מהסופר בהוספת הוצאה, והמוצרים יופיעו כאן: מה קונים כל פעם, ואיפה זה זול יותר. רק אוכל ושתייה מקבלות סופר נכנסים לכאן.': ['Photograph a supermarket receipt when adding an expense, and its items show up here: what you buy every time, and where it’s cheaper.', 'Сфотографируйте чек из супермаркета при добавлении расхода — товары появятся здесь: что вы покупаете постоянно и где дешевле.'],
     'עוד אין מוצרים שנקנו יותר מפעם אחת. אחרי עוד קבלה או שתיים הם יופיעו כאן.': ['Nothing bought more than once yet. After another receipt or two they’ll show up here.', 'Пока нет товаров, купленных больше одного раза. После ещё одного-двух чеков они появятся здесь.'],
     'כל המוצרים נקנו יותר מפעם אחת.': ['Every item was bought more than once.', 'Все товары куплены больше одного раза.'],
     'הסכום בכל שורה: כמה הוצאתם על המוצר עד עכשיו.': ['The amount on each line: how much you’ve spent on the item so far.', 'Сумма в каждой строке — сколько вы потратили на товар до сих пор.'],
