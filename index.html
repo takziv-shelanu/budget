@@ -688,7 +688,7 @@ button.hh-cred { font: inherit; color: inherit; background: none; border: 0; bor
 
   <div class="hh-main" id="main">
   <p class="hh-banner" id="cycle-over" hidden>המחזור הזה הסתיים.</p>
-  <span data-draw="cyclectl"></span>
+  <span data-draw="cyclectl" data-source="cycles"></span>
 
   <section class="hh-hero" id="balance" aria-label="יתרה">
     <i class="hh-blob b1"></i><i class="hh-blob b2"></i>
@@ -1293,9 +1293,23 @@ window.hhPick = null;      // category picked by hand, null = automatic
 window.hhNewCat = false;
 window.hhPayer = 'p1'; window.hhMethod = 'card';
 
+window.hhCycSel = null;   // a past cycle picked for viewing, null = the current one
 function cycleNow() {
   const g = dash.data('cycles');
-  return g.status === 'ok' ? g.data.find(c => c.status === 'current') : null;
+  if (g.status !== 'ok') return null;
+  if (window.hhCycSel) { const c = g.data.find(x => x.start === window.hhCycSel); if (c) return c; }
+  return g.data.find(c => c.status === 'current') || null;
+}
+// the numbers of the chosen cycle: the current one comes from the page's own figures, a closed one from its row
+function potFor(c) {
+  const g = dash.data('pot'), p = g.status === 'ok' && g.data && g.data[0];
+  if (!p || !c) return null;
+  if (c.status === 'current') return p;
+  const n = v => +v || 0, hv = v => v !== undefined && v !== null && String(v).trim() !== '';
+  const fixed = hv(c.fixed) ? n(c.fixed) : fixedNow(), inst = hv(c.installments) ? n(c.installments) : instFor(c);
+  const spent = allItems().filter(e => inCycle(c, e)).reduce((a, e) => a + e.amount, 0);
+  const opening = n(c.income) - fixed - n(c.carryover) - inst;
+  return Object.assign({}, p, {cycle: c.cycle, as_of: c.end, income: n(c.income), fixed: r2(fixed), carryover: n(c.carryover), installments: r2(inst), opening: r2(opening), spent: r2(spent), balance: r2(opening - spent)});
 }
 const inCycle = (c, e) => e.date >= c.start && e.date <= c.end;
 function allItems() {
@@ -1306,11 +1320,10 @@ function allItems() {
 function liveEntries() { const c = cycleNow(); return window.hhEntries.filter(e => !c || inCycle(c, e)); }
 function allExpenses() { const c = cycleNow(); return allItems().filter(e => !c || inCycle(c, e)); }
 function live() {
-  const g = dash.data('pot');
-  const p = g.status === 'ok' && g.data && g.data[0];
   const c = cycleNow();
+  const p = potFor(c);
   if (!p || !c) return null;
-  const extra = liveEntries().reduce((a, e) => a + (+e.amount || 0), 0);
+  const extra = c.status === 'current' ? liveEntries().reduce((a, e) => a + (+e.amount || 0), 0) : 0;
   const spent = r2(p.spent + extra);
   const balance = r2(p.opening - spent);
   const total = dayDiff(c.start, c.end) + 1;
@@ -1325,8 +1338,7 @@ function live() {
 
 // ---------- hero ----------
 dash.draw('kpi', e => {
-  const g = dash.data('pot');
-  const r = g.status === 'ok' && g.data && g.data[0];
+  const r = potFor(cycleNow());
   if (!r) { e.textContent = '—'; return; }
   e.textContent = (fmts[e.dataset.fmt] || fmts.money)(r[e.dataset.field]);
 });
@@ -1581,10 +1593,30 @@ function cycleSummary(c) {
 }
 const signed = v => (v < 0 ? '−' : '') + fmts.money(Math.abs(v));
 
-dash.draw('cyclectl', () => {
-  const c = cycleNow();
-  const over = !!c && todayISO() > c.end;
-  document.querySelectorAll('#cycle-over').forEach(b => { b.hidden = !over; });
+const hhCycRedraw = () => ['kpi', 'live', 'herobar', 'pace', 'bigdaily', 'catbars', 'explist', 'recent', 'split', 'splitsub', 'paneltitle', 'instlist', 'histchart', 'histlist', 'cyclectl'].forEach(n => { try { dash.draw(n); } catch (e) {} });
+window.hhCycRedraw = hhCycRedraw;
+dash.draw('cyclectl', box => {
+  document.querySelectorAll('#cycle-over').forEach(b => { b.hidden = true; });
+  const all = cyclesAll().sort((a, b) => b.start.localeCompare(a.start));
+  const real = all.find(c => c.status === 'current') || null, cur = cycleNow();
+  const past = !!cur && !!real && cur.start !== real.start;
+  document.querySelectorAll('.hh-hero-label').forEach(x => { x.textContent = past ? 'נשאר בסוף המחזור' : 'אפשר להוציא היום'; });
+  const sig = all.map(c => c.start + c.status).join() + '|' + (cur ? cur.start : '');
+  if (!box || box._sig === sig) return;
+  box._sig = sig; box.replaceChildren(); box.style.display = 'block';
+  if (all.length < 2) return;
+  const wrap = el('div', 'hh-cycpick'), lab = el('label', 'hh-field', 'מחזור'), sel = el('select', 'hh-sel');
+  sel.setAttribute('aria-label', 'בחירת מחזור');
+  for (const c of all.slice(0, 24)) { const o = el('option', null, String.fromCharCode(8294) + c.cycle + String.fromCharCode(8297) + (c.status === 'current' ? ' (נוכחי)' : '')); o.value = c.start; sel.append(o); }
+  sel.value = cur ? cur.start : '';
+  sel.addEventListener('change', () => { window.hhCycSel = real && sel.value === real.start ? null : sel.value; hhCycRedraw(); });
+  lab.append(sel); wrap.append(lab);
+  if (past) {
+    const back = el('button', 'hh-link', 'חזרה למחזור הנוכחי'); back.type = 'button';
+    back.addEventListener('click', () => { window.hhCycSel = null; hhCycRedraw(); });
+    wrap.append(el('p', 'hh-hint', 'זה מחזור שנסגר, לצפייה. הוצאה חדשה נרשמת לפי התאריך שלה.'), back);
+  }
+  box.append(wrap);
 });
 
 dash.draw('histchart', box => {
@@ -2118,7 +2150,7 @@ window.hhHelpers = {fmts, todayISO, allCats, guessCat, shrinkPhoto, dbPhotoUrl: 
   window.dash.draw('wzprog', e => { e.textContent = 'שלב ' + (wzStep + 1) + ' מתוך ' + STEPS; });
   window.dash.draw('wzsum', ul => {
     ul.replaceChildren();
-    const g = window.dash.data('pot'), p = g.data && g.data[0], lv = live();
+    const p = potFor(cycleNow()), lv = live();
     if (!p || !lv) return;
     const row = (label, text, cls) => { const li = mk('li', cls); li.append(mk('span', null, label), mk('span', null, text)); ul.append(li); };
     row('הכנסה נטו', fmts.money(p.income));
