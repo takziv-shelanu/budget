@@ -251,6 +251,10 @@ html, body { background: var(--bg); color: var(--ink); }
 .hh-hello { min-width: 0; }
 .hh-greet { font-size: 13px; color: var(--muted); }
 .hh-top h1 { font-size: 21px; font-weight: 600; margin: 0; line-height: 1.2; overflow-wrap: anywhere; }
+.hh-cycslot { display: contents; }
+.hh-cycpick { display: inline-flex; }
+.hh-cycpick .hh-sel { appearance: none; -webkit-appearance: none; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat left 10px center; border: 0; border-radius: 99px; padding: 8px 12px 8px 28px; box-shadow: var(--shadow); max-width: 190px; flex-shrink: 0; cursor: pointer; }
+.hh-cycpick .hh-sel:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
 .hh-top-actions { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .hh-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); background: var(--card); border: 0; border-radius: 99px; padding: 8px 12px; white-space: nowrap; cursor: pointer; box-shadow: var(--shadow); }
 .hh-gear { width: 42px; height: 42px; display: grid; place-items: center; border: 0; background: var(--card); color: var(--ink); border-radius: 50%; cursor: pointer; padding: 0; box-shadow: var(--shadow); }
@@ -587,7 +591,7 @@ button.hh-cred { font: inherit; color: inherit; background: none; border: 0; bor
         <button type="button" data-lang="he" lang="he">עברית</button>
         <button type="button" data-lang="en" lang="en">English</button>
         <button type="button" data-lang="ru" lang="ru">Русский</button>
-      </div></div><button type="button" class="hh-chip" id="chip-cycle" aria-label="שינוי תאריכי המחזור">מחזור <span dir="ltr" data-draw="kpi" data-source="pot" data-field="cycle" data-row="0" data-fmt="text">—</span> <span class="hh-inl" data-icon="pencil" data-size="12"></span></button><button type="button" class="hh-gear" id="open-settings" aria-label="הגדרות"><span data-icon="settings" data-size="20"></span></button></div>
+      </div></div><span data-draw="cyclectl" data-source="cycles" class="hh-cycslot"></span><button type="button" class="hh-chip" id="chip-cycle" aria-label="שינוי תאריכי המחזור">מחזור <span dir="ltr" data-draw="kpi" data-source="pot" data-field="cycle" data-row="0" data-fmt="text">—</span> <span class="hh-inl" data-icon="pencil" data-size="12"></span></button><button type="button" class="hh-gear" id="open-settings" aria-label="הגדרות"><span data-icon="settings" data-size="20"></span></button></div>
   </header>
 
   <section class="hh-card hh-wizard" id="wizard" hidden aria-label="הגדרה ראשונית">
@@ -688,7 +692,6 @@ button.hh-cred { font: inherit; color: inherit; background: none; border: 0; bor
 
   <div class="hh-main" id="main">
   <p class="hh-banner" id="cycle-over" hidden>המחזור הזה הסתיים.</p>
-  <span data-draw="cyclectl" data-source="cycles"></span>
 
   <section class="hh-hero" id="balance" aria-label="יתרה">
     <i class="hh-blob b1"></i><i class="hh-blob b2"></i>
@@ -1603,19 +1606,15 @@ dash.draw('cyclectl', box => {
   document.querySelectorAll('.hh-hero-label').forEach(x => { x.textContent = past ? 'נשאר בסוף המחזור' : 'אפשר להוציא היום'; });
   const sig = all.map(c => c.start + c.status).join() + '|' + (cur ? cur.start : '');
   if (!box || box._sig === sig) return;
-  box._sig = sig; box.replaceChildren(); box.style.display = 'block';
+  box._sig = sig; box.replaceChildren();
+  const chip = document.querySelector('.hh-chip'); if (chip) chip.hidden = all.length > 1;
   if (all.length < 2) return;
-  const wrap = el('div', 'hh-cycpick'), lab = el('label', 'hh-field', 'מחזור'), sel = el('select', 'hh-sel');
+  const wrap = el('div', 'hh-cycpick'), lab = el('span', null), sel = el('select', 'hh-sel');
   sel.setAttribute('aria-label', 'בחירת מחזור');
   for (const c of all.slice(0, 24)) { const o = el('option', null, String.fromCharCode(8294) + c.cycle + String.fromCharCode(8297) + (c.status === 'current' ? ' (נוכחי)' : '')); o.value = c.start; sel.append(o); }
   sel.value = cur ? cur.start : '';
   sel.addEventListener('change', () => { window.hhCycSel = real && sel.value === real.start ? null : sel.value; hhCycRedraw(); });
   lab.append(sel); wrap.append(lab);
-  if (past) {
-    const back = el('button', 'hh-link', 'חזרה למחזור הנוכחי'); back.type = 'button';
-    back.addEventListener('click', () => { window.hhCycSel = null; hhCycRedraw(); });
-    wrap.append(el('p', 'hh-hint', 'זה מחזור שנסגר, לצפייה. הוצאה חדשה נרשמת לפי התאריך שלה.'), back);
-  }
   box.append(wrap);
 });
 
